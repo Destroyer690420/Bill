@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Invoice Generator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Arimo:wght@400;700&display=swap');
+
+        :root {
+            --border-color: #000;
+            --page-padding: 15mm; 
+        }
+
+        /* A4 Page Setup - FIXED HEIGHT */
+        .a4-page {
+            width: 210mm;
+            height: 296mm; /* Fixed height slightly < 297mm to ensure 1 page per div */
+            background: white;
+            color: #000;
+            font-family: 'Arimo', sans-serif;
+            font-size: 10pt;
+            line-height: 1.3;
+            box-sizing: border-box;
+            margin: 0 auto 20px auto; 
+            padding: var(--page-padding);
+            position: relative;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+            overflow: hidden; /* Prevent spillover */
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* Main Invoice Box - FILLS PAGE */
+        .invoice-border-box {
+            border: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            flex: 1; /* Take all available height inside .a4-page */
+            height: 100%; 
+        }
+
+        .row { display: flex; border-bottom: 1px solid var(--border-color); }
+        .col { padding: 4px; border-right: 1px solid var(--border-color); }
+        .col:last-child { border-right: none; }
+        .row:last-child { border-bottom: none; }
+
+        /* Dynamic Height for Items Section */
+        .items-container-row {
+            flex: 1; /* Grow to fill remaining space */
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column; /* Column needed for table height */
+            min-height: 0; /* Flexbox fix for scrolling/overflow */
+        }
+
+        .header-title {
+            text-align: center;
+            font-weight: bold;
+            padding: 5px;
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            justify-content: space-between;
+            flex-shrink: 0; /* Prevent shrinking */
+        }
+
+        .page-content {
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            flex: 1;
+        }
+
+        .bold { font-weight: 700; }
+        .small { font-size: 9pt; }
+        .w-50 { width: 50%; }
+        
+        .sub-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            border-bottom: 1px solid var(--border-color);
+        }
+        .sub-grid > div { padding: 2px 4px; border-right: 1px solid var(--border-color); }
+        .sub-grid > div:last-child { border-right: none; }
+
+        /* Table Styling */
+        .items-table {
+            width: 100%;
+            height: 100%; /* Take full height of the flex container */
+            border-collapse: collapse;
+        }
+        .items-table th {
+            border-bottom: 1px solid var(--border-color);
+            border-right: 1px solid var(--border-color);
+            font-weight: normal;
+            text-align: center;
+            font-size: 9pt;
+        }
+        .items-table td {
+            border-right: 1px solid var(--border-color);
+            padding: 4px;
+            vertical-align: top;
+        }
+        .items-table td:last-child, .items-table th:last-child { border-right: none; }
+
+        .tax-analysis-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        .tax-analysis-table th, .tax-analysis-table td {
+            border: 1px solid var(--border-color);
+            padding: 2px;
+            text-align: center;
+            font-size: 9pt;
+        }
+
+        .tax-row { font-style: italic; font-weight: bold; font-size: 9pt; }
+
+        /* UI Helpers */
+        .text-right { text-align: right; }
+        .text-center { text-align: center; }
+        .text-left { text-align: left; }
+        
+        .input-group { margin-bottom: 10px; border: 1px solid #e5e7eb; padding: 10px; border-radius: 0.375rem; }
+        .input-label { font-weight: bold; font-size: 0.875rem; margin-bottom: 4px; display: block; }
+        .inp { border: 1px solid #ccc; padding: 4px 8px; width: 100%; border-radius: 4px; font-size: 0.9rem; }
+
+        /* Footer / Header wrappers need shrink 0 so they don't squish */
+        .static-height {
+            flex-shrink: 0;
+        }
+
+        @media print {
+            body * { visibility: hidden; }
+            #print-area, #print-area * { visibility: visible; }
+            #print-area { position: absolute; left: 0; top: 0; }
+            .a4-page { box-shadow: none; margin: 0; page-break-after: always; }
+            .a4-page:last-child { page-break-after: auto; }
+        }
+    </style>
+</head>
+<body class="bg-gray-200 p-4">
+
+    <div class="flex flex-col xl:flex-row gap-6">
+        
+        <!-- === LEFT SIDE: EDITOR === -->
+        <div class="w-full xl:w-1/3 bg-white p-6 rounded shadow-lg h-[95vh] overflow-y-auto sticky top-4">
+            <h2 class="text-2xl font-bold mb-4 text-blue-700">Invoice Details</h2>
+            <button onclick="generatePDF()" class="w-full bg-green-600 text-white py-3 rounded font-bold hover:bg-green-700 mb-6 shadow">Download PDF</button>
+
+            <!-- Invoice Meta -->
+            <div class="input-group bg-gray-50">
+                <label class="input-label">Invoice Info</label>
+                <div class="grid grid-cols-2 gap-2">
+                    <input type="text" id="inp-inv-no" value="NFI/2025-26/24" class="inp" placeholder="Invoice No" oninput="updateAll()">
+                    <input type="text" id="inp-date" value="15-Nov-25" class="inp" placeholder="Date" oninput="updateAll()">
+                </div>
+                <input type="text" id="inp-vehicle" value="" class="inp mt-2" placeholder="Vehicle Number" oninput="updateAll()">
+            </div>
+
+            <!-- Buyer Details WITH SAVED BUYERS FEATURE -->
+            <div class="input-group bg-blue-50">
+                <div class="flex justify-between items-end mb-2">
+                    <label class="input-label text-blue-800 mb-0">Buyer (Bill To)</label>
+                    <button onclick="saveBuyer()" class="bg-blue-600 text-white text-xs px-2 py-1 rounded hover:bg-blue-700 transition">💾 Save Buyer</button>
+                </div>
+                
+                <!-- Buyer Dropdown -->
+                <select id="buyer-select" class="inp mb-2 bg-white" onchange="loadBuyerDetails()">
+                    <option value="">-- Select Saved Buyer --</option>
+                </select>
+
+                <input type="text" id="inp-bill-name" value="Aglo Solutions" class="inp mb-2" placeholder="Company Name" oninput="syncAddress()">
+                <textarea id="inp-bill-addr" rows="3" class="inp mb-2" placeholder="Address" oninput="syncAddress()">F-63 A, Vipul World, Sector -48, Gurgaon
+Haryana-122001</textarea>
+                <input type="text" id="inp-bill-gst" value="06AEZPC9970N1ZG" class="inp" placeholder="GSTIN" oninput="syncAddress()">
+            </div>
+
+            <!-- Consignee Details -->
+            <div class="input-group bg-orange-50">
+                <div class="flex justify-between items-center mb-2">
+                    <label class="input-label text-orange-800">Consignee (Ship To)</label>
+                    <div class="flex items-center text-xs">
+                        <input type="checkbox" id="same-addr" class="mr-1" onchange="syncAddress()" checked>
+                        <label for="same-addr">Same as Bill To</label>
+                    </div>
+                </div>
+                <input type="text" id="inp-ship-name" class="inp mb-2" placeholder="Company Name" oninput="updateAll()">
+                <textarea id="inp-ship-addr" rows="3" class="inp mb-2" placeholder="Address" oninput="updateAll()"></textarea>
+                <input type="text" id="inp-ship-gst" class="inp" placeholder="GSTIN" oninput="updateAll()">
+            </div>
+
+            <!-- Items Section -->
+            <div class="input-group">
+                <div class="flex justify-between items-center mb-2">
+                    <label class="input-label">Items</label>
+                    <button onclick="addItem()" class="bg-blue-500 text-white px-2 py-1 rounded text-xs hover:bg-blue-600">+ Add Item</button>
+                </div>
+                <div id="items-input-container" class="space-y-3">
+                    <!-- Dynamic Items -->
+                </div>
+            </div>
+        </div>
+
+        <!-- === RIGHT SIDE: PREVIEW === -->
+        <div class="w-full xl:w-2/3 flex justify-center overflow-x-auto bg-gray-500 p-8">
+            <div id="print-area">
+                <!-- PAGE 1: ORIGINAL -->
+                <div class="a4-page" id="page1">
+                    <div class="invoice-border-box">
+                        <div class="header-title">
+                            <span style="flex:1">Tax Invoice</span>
+                            <span style="font-weight:normal; font-style:italic">(ORIGINAL FOR RECIPIENT)</span>
+                        </div>
+                        <div class="page-content"></div>
+                    </div>
+                    <div class="text-center small mt-1">This is a Computer Generated Invoice</div>
+                </div>
+
+                <!-- PAGE 2: DUPLICATE -->
+                <div class="a4-page" id="page2">
+                    <div class="invoice-border-box">
+                        <div class="header-title">
+                            <span style="flex:1">Tax Invoice</span>
+                            <span style="font-weight:normal; font-style:italic">(DUPLICATE FOR TRANSPORTER)</span>
+                        </div>
+                        <div class="page-content"></div>
+                    </div>
+                    <div class="text-center small mt-1">This is a Computer Generated Invoice</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TEMPLATE -->
+    <template id="invoice-body-template">
+        <!-- TOP SECTION (Seller/Buyer) -->
+        <div class="row static-height">
+            <div class="col w-50" style="padding:0;">
+                <div style="padding: 4px; border-bottom: 1px solid black;">
+                    <div class="bold">New Fibre India FY:- 2024-25</div>
+                    <div style="white-space: pre-line;">PLOT NO 25, VILLAGE KHERI KALAN , HARYANA
+NEAR SHIV MANDIR, Faridabad, Faridabad,
+Haryana, 121002</div>
+                    <div>GSTIN/UIN: 06CONPD2791E1ZY</div>
+                    <div>State Name : Haryana, Code : 06</div>
+                </div>
+                
+                <div style="padding: 4px; border-bottom: 1px solid black;">
+                    <div class="small">Consignee (Ship to)</div>
+                    <div class="bold display-ship-name"></div>
+                    <div style="white-space: pre-line;" class="display-ship-addr"></div>
+                    <div>GSTIN/UIN : <span class="display-ship-gst"></span></div>
+                    <div>State Name : Haryana, Code : 06</div>
+                </div>
+
+                <div style="padding: 4px;">
+                    <div class="small">Buyer (Bill to)</div>
+                    <div class="bold display-bill-name"></div>
+                    <div style="white-space: pre-line;" class="display-bill-addr"></div>
+                    <div>GSTIN/UIN : <span class="display-bill-gst"></span></div>
+                    <div>State Name : Haryana, Code : 06</div>
+                </div>
+            </div>
+
+            <div class="col w-50" style="padding:0;">
+                <div class="sub-grid">
+                    <div>
+                        <div class="small">Invoice No.</div>
+                        <div class="bold display-inv-no"></div>
+                    </div>
+                    <div>
+                        <div class="small">Dated</div>
+                        <div class="bold display-date"></div>
+                    </div>
+                </div>
+                <div class="sub-grid">
+                    <div><div class="small">Delivery Note</div><br></div>
+                    <div><div class="small">Mode/Terms of Payment</div><br></div>
+                </div>
+                <div class="sub-grid">
+                    <div>
+                        <div class="small">Reference No. & Date.</div>
+                        <div class="bold display-ref-date"></div>
+                    </div>
+                    <div><div class="small">Other References</div><br></div>
+                </div>
+                <div class="sub-grid">
+                    <div><div class="small">Buyer's Order No.</div><br></div>
+                    <div><div class="small">Dated</div><br></div>
+                </div>
+                <div class="sub-grid">
+                    <div><div class="small">Dispatch Doc No.</div><br></div>
+                    <div><div class="small">Delivery Note Date</div><br></div>
+                </div>
+                <div class="sub-grid">
+                    <div>
+                        <div class="small">Vehicle Number</div>
+                        <div class="bold display-vehicle"></div>
+                    </div>
+                    <div><div class="small">Destination</div><br></div>
+                </div>
+                <div style="padding: 4px; height: 60px;">
+                    <div class="small">Terms of Delivery</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Table Header -->
+        <div class="row static-height" style="border-bottom: none;">
+            <table class="items-table" style="height: auto;">
+                <thead>
+                    <tr>
+                        <th width="5%">Sl<br>No.</th>
+                        <th width="35%">Description of Goods</th>
+                        <th width="12%">HSN/SAC</th>
+                        <th width="12%">Quantity</th>
+                        <th width="10%">Rate</th>
+                        <th width="8%">per</th>
+                        <th width="6%">Disc. %</th>
+                        <th width="12%">Amount</th>
+                    </tr>
+                </thead>
+            </table>
+        </div>
+
+        <!-- Table Body (Items) - DYNAMIC HEIGHT -->
+        <div class="items-container-row">
+            <table class="items-table">
+                <tbody class="tbody-items">
+                    <!-- Items here -->
+                </tbody>
+                <tfoot>
+                    <!-- Total Row -->
+                    <tr style="border-top: 1px solid black; height: 30px;">
+                        <td width="5%"></td>
+                        <td width="35%" class="text-right bold">Total</td>
+                        <td width="12%"></td>
+                        <td width="12%" class="bold text-center"><span class="display-total-qty"></span> Pcs</td>
+                        <td width="10%"></td>
+                        <td width="8%"></td>
+                        <td width="6%"></td>
+                        <td width="12%" class="bold text-right">₹ <span class="display-grand-total"></span></td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+
+        <!-- Footer Section -->
+        <div class="static-height">
+            <div style="padding: 4px; border-bottom: 1px solid black;">
+                <div class="small">Amount Chargeable (in words) <span style="float:right; font-style:italic;">E. & O.E</span></div>
+                <div class="bold display-amount-words"></div>
+            </div>
+
+            <div style="padding: 0;">
+                <table class="tax-analysis-table">
+                    <thead>
+                        <tr>
+                            <th rowspan="2">HSN/SAC</th>
+                            <th rowspan="2">Taxable<br>Value</th>
+                            <th colspan="2">CGST</th>
+                            <th colspan="2">SGST/UTGST</th>
+                            <th rowspan="2">Total<br>Tax Amount</th>
+                        </tr>
+                        <tr>
+                            <th>Rate</th>
+                            <th>Amount</th>
+                            <th>Rate</th>
+                            <th>Amount</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="display-hsn"></td>
+                            <td class="text-right display-taxable-val"></td>
+                            <td class="text-right">9%</td>
+                            <td class="text-right display-cgst-val"></td>
+                            <td class="text-right">9%</td>
+                            <td class="text-right display-sgst-val"></td>
+                            <td class="text-right display-total-tax-val"></td>
+                        </tr>
+                        <tr class="bold">
+                            <td class="text-right">Total</td>
+                            <td class="text-right display-taxable-val"></td>
+                            <td></td>
+                            <td class="text-right display-cgst-val"></td>
+                            <td></td>
+                            <td class="text-right display-sgst-val"></td>
+                            <td class="text-right display-total-tax-val"></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div style="padding: 4px; border-bottom: 1px solid black;">
+                <div class="small">Tax Amount (in words) : <span class="bold display-tax-words"></span></div>
+            </div>
+
+            <div class="row" style="border-bottom: none; min-height: 100px;">
+                <div class="col w-50" style="border-right: 1px solid black; padding: 4px;">
+                    <div class="small" style="text-decoration: underline;">Declaration</div>
+                    <div class="small">We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.</div>
+                </div>
+                <div class="col w-50" style="display: flex; flex-direction: column; justify-content: space-between; padding: 4px;">
+                    <div class="small text-right bold">for New Fibre India FY:- 2024-25</div>
+                    <br><br>
+                    <div class="small text-right">Authorised Signatory</div>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <script>
+        let items = [
+            { desc: "FRP Planter-7019 14*14", hsn: "70191100", qty: 53, rate: 400.00 }
+        ];
+
+        window.onload = function() {
+            renderItemInputs();
+            renderBuyerDropdown(); // Load saved buyers
+            syncAddress();
+        };
+
+        // --- BUYER MANAGEMENT FUNCTIONS ---
+
+        function getSavedBuyers() {
+            const saved = localStorage.getItem('invoice_saved_buyers');
+            return saved ? JSON.parse(saved) : [];
+        }
+
+        function saveBuyer() {
+            const name = document.getElementById('inp-bill-name').value.trim();
+            const addr = document.getElementById('inp-bill-addr').value.trim();
+            const gst = document.getElementById('inp-bill-gst').value.trim();
+
+            if (!name) {
+                alert("Please enter a Company Name to save.");
+                return;
+            }
+
+            let buyers = getSavedBuyers();
+            
+            // Check if buyer already exists (update if so)
+            const existingIndex = buyers.findIndex(b => b.name === name);
+            const newBuyer = { name, addr, gst };
+
+            if (existingIndex > -1) {
+                buyers[existingIndex] = newBuyer; // Update
+                alert("Buyer details updated!");
+            } else {
+                buyers.push(newBuyer); // Add new
+                alert("Buyer saved successfully!");
+            }
+
+            localStorage.setItem('invoice_saved_buyers', JSON.stringify(buyers));
+            renderBuyerDropdown();
+        }
+
+        function renderBuyerDropdown() {
+            const buyers = getSavedBuyers();
+            const select = document.getElementById('buyer-select');
+            
+            // Keep the first default option
+            select.innerHTML = '<option value="">-- Select Saved Buyer --</option>';
+
+            buyers.forEach((buyer, index) => {
+                const option = document.createElement('option');
+                option.value = index;
+                option.text = buyer.name;
+                select.appendChild(option);
+            });
+        }
+
+        function loadBuyerDetails() {
+            const select = document.getElementById('buyer-select');
+            const index = select.value;
+
+            if (index === "") return;
+
+            const buyers = getSavedBuyers();
+            const buyer = buyers[index];
+
+            if (buyer) {
+                document.getElementById('inp-bill-name').value = buyer.name;
+                document.getElementById('inp-bill-addr').value = buyer.addr;
+                document.getElementById('inp-bill-gst').value = buyer.gst;
+                
+                // Important: Update address sync and render
+                syncAddress();
+            }
+        }
+
+        // --- EXISTING FUNCTIONS ---
+
+        function addItem() {
+            items.push({ desc: "", hsn: "", qty: 0, rate: 0 });
+            renderItemInputs();
+            updateAll();
+        }
+
+        function removeItem(index) {
+            if(items.length > 1) {
+                items.splice(index, 1);
+                renderItemInputs();
+                updateAll();
+            } else {
+                alert("At least one item is required.");
+            }
+        }
+
+        function updateItem(index, field, value) {
+            items[index][field] = value;
+            updateAll();
+        }
+
+        function renderItemInputs() {
+            const container = document.getElementById('items-input-container');
+            container.innerHTML = '';
+            items.forEach((item, index) => {
+                const div = document.createElement('div');
+                div.className = "border p-2 rounded bg-gray-50 relative";
+                div.innerHTML = `
+                    <button onclick="removeItem(${index})" class="absolute top-1 right-1 text-red-500 hover:text-red-700 font-bold px-2">x</button>
+                    <div class="grid grid-cols-1 gap-2 mb-2">
+                        <input type="text" class="inp" placeholder="Description" value="${item.desc}" oninput="updateItem(${index}, 'desc', this.value)">
+                    </div>
+                    <div class="grid grid-cols-3 gap-2">
+                        <input type="text" class="inp" placeholder="HSN" value="${item.hsn}" oninput="updateItem(${index}, 'hsn', this.value)">
+                        <input type="number" class="inp" placeholder="Qty" value="${item.qty}" oninput="updateItem(${index}, 'qty', Number(this.value))">
+                        <input type="number" class="inp" placeholder="Rate" value="${item.rate}" oninput="updateItem(${index}, 'rate', Number(this.value))">
+                    </div>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        function syncAddress() {
+            const same = document.getElementById('same-addr').checked;
+            const fields = ['name', 'addr', 'gst'];
+            fields.forEach(f => {
+                const billVal = document.getElementById(`inp-bill-${f}`).value;
+                const shipEl = document.getElementById(`inp-ship-${f}`);
+                if (same) {
+                    shipEl.value = billVal;
+                    shipEl.disabled = true;
+                    shipEl.classList.add('bg-gray-100');
+                } else {
+                    shipEl.disabled = false;
+                    shipEl.classList.remove('bg-gray-100');
+                }
+            });
+            updateAll();
+        }
+
+        function updateAll() {
+            const template = document.getElementById('invoice-body-template').innerHTML;
+            document.querySelectorAll('.page-content').forEach(el => el.innerHTML = template);
+
+            const invNo = document.getElementById('inp-inv-no').value;
+            const date = document.getElementById('inp-date').value;
+            const vehicle = document.getElementById('inp-vehicle').value;
+            const billName = document.getElementById('inp-bill-name').value;
+            const billAddr = document.getElementById('inp-bill-addr').value;
+            const billGst = document.getElementById('inp-bill-gst').value;
+            const shipName = document.getElementById('inp-ship-name').value;
+            const shipAddr = document.getElementById('inp-ship-addr').value;
+            const shipGst = document.getElementById('inp-ship-gst').value;
+
+            const fill = (cls, val) => document.querySelectorAll('.' + cls).forEach(e => e.innerText = val);
+
+            fill('display-inv-no', invNo);
+            fill('display-date', date);
+            fill('display-ref-date', invNo + ' dt. ' + date);
+            fill('display-vehicle', vehicle);
+            fill('display-bill-name', billName);
+            fill('display-bill-addr', billAddr);
+            fill('display-bill-gst', billGst);
+            fill('display-ship-name', shipName);
+            fill('display-ship-addr', shipAddr);
+            fill('display-ship-gst', shipGst);
+
+            let totalQty = 0;
+            let totalTaxable = 0;
+            let totalTax = 0;
+            let primaryHSN = items.length > 0 ? items[0].hsn : ''; 
+
+            const rowsHTML = items.map((item, i) => {
+                const amount = item.qty * item.rate;
+                const cgst = amount * 0.09;
+                const sgst = amount * 0.09;
+                const combinedTax = cgst + sgst; // Combined for "Output IGST" row
+                
+                totalQty += item.qty;
+                totalTaxable += amount;
+                totalTax += (cgst + sgst);
+
+                return `
+                <tr>
+                    <td width="5%" class="text-center">${i+1}</td>
+                    <td width="35%">
+                        <div class="bold">${item.desc}</div>
+                        <br>
+                        <div class="text-right tax-row" style="margin-right: 10px;">Output IGST</div>
+                    </td>
+                    <td width="12%" class="text-left">${item.hsn}</td>
+                    <td width="12%" class="bold text-center">${item.qty} Pcs</td>
+                    <td width="10%" class="text-right">${item.rate.toFixed(2)}</td>
+                    <td width="8%" class="text-center">Pcs</td>
+                    <td width="6%"></td>
+                    <td width="12%" class="text-right bold">
+                        <div>${amount.toLocaleString('en-IN', {minimumFractionDigits: 2})}</div>
+                        <br>
+                        <div>${combinedTax.toLocaleString('en-IN', {minimumFractionDigits: 2})}</div>
+                    </td>
+                </tr>`;
+            }).join('');
+
+            // Spacer row that fills remaining height
+            const spacerRow = `<tr style="height: 100%;"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
+
+            document.querySelectorAll('.tbody-items').forEach(tbody => {
+                tbody.innerHTML = rowsHTML + spacerRow;
+            });
+
+            const finalTotal = totalTaxable + totalTax;
+            const cgstTotal = totalTaxable * 0.09;
+            const sgstTotal = totalTaxable * 0.09;
+
+            fill('display-total-qty', totalQty);
+            fill('display-grand-total', finalTotal.toLocaleString('en-IN', {minimumFractionDigits: 2}));
+            fill('display-amount-words', "INR " + numberToWords(Math.round(finalTotal)) + " Only");
+            
+            fill('display-hsn', primaryHSN);
+            fill('display-taxable-val', totalTaxable.toLocaleString('en-IN', {minimumFractionDigits: 2}));
+            
+            fill('display-cgst-val', cgstTotal.toLocaleString('en-IN', {minimumFractionDigits: 2}));
+            fill('display-sgst-val', sgstTotal.toLocaleString('en-IN', {minimumFractionDigits: 2}));
+            fill('display-total-tax-val', totalTax.toLocaleString('en-IN', {minimumFractionDigits: 2}));
+            fill('display-tax-words', "INR " + numberToWords(Math.round(totalTax)) + " Only");
+        }
+
+        function numberToWords(n) {
+            const a = ['','One ','Two ','Three ','Four ','Five ','Six ','Seven ','Eight ','Nine ','Ten ','Eleven ','Twelve ','Thirteen ','Fourteen ','Fifteen ','Sixteen ','Seventeen ','Eighteen ','Nineteen '];
+            const b = ['','','Twenty','Thirty','Forty','Fifty','Sixty','Seventy','Eighty','Ninety'];
+            if ((n = n.toString()).length > 9) return 'Overflow';
+            n = ('000000000' + n).substr(-9);
+            const n_crore = n.substr(0, 2);
+            const n_lakh = n.substr(2, 2);
+            const n_thousand = n.substr(4, 2);
+            const n_hundred = n.substr(6, 1);
+            const n_unit = n.substr(7, 2);
+            let str = '';
+            if (Number(n_crore) !== 0) str += numToWordsBelowHundred(Number(n_crore)) + 'Crore ';
+            if (Number(n_lakh) !== 0) str += numToWordsBelowHundred(Number(n_lakh)) + 'Lakh ';
+            if (Number(n_thousand) !== 0) str += numToWordsBelowHundred(Number(n_thousand)) + 'Thousand ';
+            if (Number(n_hundred) !== 0) str += numToWordsBelowHundred(Number(n_hundred)) + 'Hundred ';
+            if (Number(n_unit) !== 0) str += numToWordsBelowHundred(Number(n_unit));
+            return str.trim();
+            function numToWordsBelowHundred(num) {
+                if (num < 20) return a[num];
+                const digit = num % 10;
+                return b[Math.floor(num / 10)] + ' ' + a[digit];
+            }
+        }
+
+        function generatePDF() {
+            const element = document.getElementById('print-area');
+            const opt = {
+                margin:       0, 
+                filename:     'Invoice.pdf',
+                image:        { type: 'jpeg', quality: 0.98 },
+                html2canvas:  { scale: 2, scrollY: 0 },
+                jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' }
+            };
+            html2pdf().set(opt).from(element).save();
+        }
+    </script>
+</body>
+</html>
